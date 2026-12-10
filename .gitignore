@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local backups & generated scripts containing user credentials
+*.bak
+*.bak.*
+Script.js
+Merge.yaml
+.env
+*.local.*
