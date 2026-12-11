@@ -151,6 +151,30 @@ def build_extra_direct_rules(args) -> list[str]:
     return rules
 
 
+def build_ag_nodes(args) -> list[str]:
+    nodes: list[str] = []
+    if args.ag_nodes_file:
+        raw_text = Path(args.ag_nodes_file).read_text(encoding="utf-8").strip()
+        if raw_text:
+            try:
+                parsed = json.loads(raw_text)
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        name = str(item).strip()
+                        if name and name not in nodes:
+                            nodes.append(name)
+            except json.JSONDecodeError:
+                for line in raw_text.splitlines():
+                    name = line.strip()
+                    if name and not name.startswith("#") and name not in nodes:
+                        nodes.append(name)
+    for n in args.ag_node or []:
+        name = n.strip()
+        if name and name not in nodes:
+            nodes.append(name)
+    return nodes
+
+
 def dry_run_validate(script_path: Path, cv_dir: Path) -> None:
     node_bin = shutil.which("node") or str(Path.home() / ".local" / "node" / "bin" / "node")
     if not os.path.isfile(node_bin):
@@ -170,10 +194,12 @@ const code = fs.readFileSync(process.argv[1], "utf8");
 const main = new Function(code + "\nreturn main;")();
 const mock = {
   proxies: [
-    { name: "测试高速节点-HK", type: "ss", server: "1.2.3.4", port: 443, cipher: "aes-128-gcm", password: "demo" }
+    { name: "测试高速节点-HK", type: "ss", server: "1.2.3.4", port: 443, cipher: "aes-128-gcm", password: "demo" },
+    { name: "新加坡-固定IP-1🇸🇬", type: "ss", server: "5.6.7.8", port: 443, cipher: "aes-128-gcm", password: "demo" },
+    { name: "美国-稳定-1🇺🇸", type: "ss", server: "9.10.11.12", port: 443, cipher: "aes-128-gcm", password: "demo" }
   ],
   "proxy-groups": [
-    { name: "Proxy", type: "select", proxies: ["测试高速节点-HK"] },
+    { name: "Proxy", type: "select", proxies: ["测试高速节点-HK", "新加坡-固定IP-1🇸🇬", "美国-稳定-1🇺🇸"] },
     { name: "Domestic", type: "select", proxies: ["DIRECT"] }
   ],
   rules: [
@@ -191,6 +217,8 @@ const mock = {
 const out = main(mock, "DryRun");
 fs.writeFileSync(process.argv[2], JSON.stringify(out, null, 2));
 console.log("VISIBLE_GROUPS=" + JSON.stringify(out["proxy-groups"].filter(g => !g.hidden).map(g => g.name)));
+const agGroup = out["proxy-groups"].find(g => g.name === "🚀 反重力专线");
+console.log("AG_MEMBERS=" + JSON.stringify(agGroup ? agGroup.proxies : []));
 """
         geo_dir = detect_geodata_dir(cv_dir)
         with tempfile.TemporaryDirectory(prefix="cv_validate_") as tmpdir:
@@ -215,7 +243,9 @@ def main():
     parser.add_argument("--raw-type", default="http", choices=["http", "socks5"], help="--raw 默认协议，默认 http")
     parser.add_argument("--prefix", default="独享住宅", help="--raw 自动命名节点前缀，默认 独享住宅")
     parser.add_argument("--tls", action="store_true", help="为住宅代理启用 TLS（适用于支持 HTTPS 入口的住宅服务商，如 Decodo）")
-    parser.add_argument("--dialer-proxy", default="🚀 日常与反重力", help="住宅代理链式前置组或固定前置节点名，默认 🚀 日常与反重力")
+    parser.add_argument("--dialer-proxy", default="🚀 反重力专线", help="住宅代理链式前置组或固定前置节点名，默认 🚀 反重力专线")
+    parser.add_argument("--ag-node", action="append", help="指定「🚀 反重力专线」实测精选的真实美/新节点名，可重复传入（不传则自动动态筛选美/新非集群节点）")
+    parser.add_argument("--ag-nodes-file", help="从 JSON 数组或按行文本文件读取「🚀 反重力专线」精选节点清单（可由 probe_ag_nodes.py --out 生成）")
     parser.add_argument("--direct-domain", action="append", help="额外追加直连域名后缀（如公司域名），可重复传入")
     parser.add_argument("--direct-cidr", action="append", help="额外追加直连 IP/CIDR（如公司 OpenVPN 服务器 IP），可重复传入")
     parser.add_argument("--output-dir", help="自定义 Clash Verge 配置根目录（默认自动检测本机路径）")
@@ -223,6 +253,7 @@ def main():
     args = parser.parse_args()
 
     proxies = parse_proxies(args)
+    ag_nodes = build_ag_nodes(args)
     extra_direct_rules = build_extra_direct_rules(args)
     skill_root = Path(__file__).resolve().parent.parent
     tpl_path = skill_root / "resources" / "Script.template.js"
@@ -230,7 +261,8 @@ def main():
 
     markers = {
         "/*__RESIDENTIAL_PROXIES_JSON__*/[]": json.dumps(proxies, ensure_ascii=False, indent=2),
-        '/*__DIALER_PROXY_JSON__*/"🚀 日常与反重力"': json.dumps(args.dialer_proxy, ensure_ascii=False),
+        '/*__DIALER_PROXY_JSON__*/"🚀 反重力专线"': json.dumps(args.dialer_proxy, ensure_ascii=False),
+        "/*__AG_NODES_JSON__*/[]": json.dumps(ag_nodes, ensure_ascii=False, indent=2),
         "/*__EXTRA_DIRECT_RULES_JSON__*/[]": json.dumps(extra_direct_rules, ensure_ascii=False, indent=2),
     }
     rendered = tpl_text
@@ -269,7 +301,7 @@ def main():
         print(f"[OK] 已写入全局合并配置 -> {merge_path}")
 
     dry_run_validate(target_script, cv_dir)
-    print("\n下一步：打开 Clash Verge Rev -> 左侧「订阅」-> 点击当前订阅右上角刷新图标，即可切换为极简 2 分组界面。")
+    print("\n下一步：打开 Clash Verge Rev -> 左侧「订阅」-> 点击当前订阅右上角刷新图标，即可切换为精简 3 分组界面（Claude 专线 / 反重力专线 / 日常高速）。")
 
 
 if __name__ == "__main__":

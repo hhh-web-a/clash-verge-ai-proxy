@@ -1,8 +1,9 @@
-// Clash Verge Rev 全局扩展脚本（极简 2 分组 + 独享静态住宅 IP 硬熔断 + 国内全量直连 + 443 纯 DoH 兼容 OpenVPN）
+// Clash Verge Rev 全局扩展脚本（精简 3 分组 + 独享静态住宅 IP 硬熔断 + 反重力美/新专线隔离 + 国内全量直连 + 443 纯 DoH 兼容 OpenVPN）
 // 特性：
-//   1) 界面仅保留 2 个清晰中文分组：
+//   1) 界面仅保留 3 个清晰中文分组（另有 2 个隐藏自动测速子组）：
 //      - 「🔒 Claude 专属住宅专线」：仅含你的独享静态住宅 ISP（绝无 DIRECT，断链即硬熔断防泄露）
-//      - 「🚀 日常与反重力」：反重力 / Gemini / ChatGPT / YouTube / GitHub / 普通海外统一在此选节点（默认自动选最快）
+//      - 「🚀 反重力专线」：仅含真实且速度稳定的美国/新加坡节点（默认独立自动选最快），反重力/Gemini/Google 与日常换节点彻底隔离
+//      - 「🌐 日常高速」：包含订阅内全部真实节点（默认全量自动选最快），日常上网/ChatGPT/YouTube/GitHub 自由切节点不影响反重力与 Claude
 //   2) 国内全量直连防绕路：显式覆盖抖音/字节全系 CDN、阿里云全家桶、腾讯云/微信全家桶、华为云、B站、小红书、飞书、钉钉等，
 //      并以 Mihomo 内置全量规则库 GEOSITE,cn 与 GEOSITE,private 兜底，杜绝国内域名掉入海外分组
 //   3) 全链路 443 纯 DoH 防污染 & 兼容公司 OpenVPN：
@@ -23,12 +24,15 @@ function main(config, profileName) {
   config.rules = Array.isArray(config.rules) ? config.rules : [];
 
   var CLAUDE_GROUP = "🔒 Claude 专属住宅专线";
-  var MAIN_GROUP = "🚀 日常与反重力";
+  var AG_GROUP = "🚀 反重力专线";
+  var AG_AUTO_GROUP = "⚡ 反重力自动选最快";
+  var DAILY_GROUP = "🌐 日常高速";
   var AUTO_FAST_GROUP = "⚡ 自动选最快";
 
-  // 由 render_script.py 按用户自己的独享静态住宅 IP 信息自动填充（模板本身不含任何真实凭据）
+  // 由 render_script.py 按用户自己的配置自动填充（模板本身不含任何真实凭据或节点名）
   var RESIDENTIAL_PROXIES = /*__RESIDENTIAL_PROXIES_JSON__*/[];
-  var DIALER_PROXY = /*__DIALER_PROXY_JSON__*/"🚀 日常与反重力";
+  var DIALER_PROXY = /*__DIALER_PROXY_JSON__*/"🚀 反重力专线";
+  var AG_VERIFIED_NODES = /*__AG_NODES_JSON__*/[];
   var EXTRA_DIRECT_RULES = /*__EXTRA_DIRECT_RULES_JSON__*/[];
 
   // 1. 过滤掉历史注入节点与非真实节点（套餐到期 / 剩余流量 / 官网提示 / DIRECT / REJECT）
@@ -70,11 +74,39 @@ function main(config, profileName) {
     }
   }
 
-  // 3. 绑定所有独享住宅 IP 节点的链式前置（默认走「🚀 日常与反重力」，也可由参数固定到指定稳定前置节点）
+  // 3. 筛选「🚀 反重力专线」节点：优先使用经实测验证的真实稳定美国/新加坡节点白名单；
+  //    若未指定白名单或订阅改名导致未命中，则自动按正则动态筛选美/新节点并剔除不稳定类型（mieru/集群/WARP），保证任何订阅永不报错
+  var agProxyNames = [];
+  if (Array.isArray(AG_VERIFIED_NODES) && AG_VERIFIED_NODES.length > 0) {
+    for (var ai = 0; ai < AG_VERIFIED_NODES.length; ai++) {
+      var wn = AG_VERIFIED_NODES[ai];
+      if (wn && realProxyNames.indexOf(wn) !== -1 && agProxyNames.indexOf(wn) === -1) {
+        agProxyNames.push(wn);
+      }
+    }
+  }
+  if (agProxyNames.length === 0) {
+    var agIncludePattern = /新加坡|美国|狮城|\bSG\b|\bUS\b|Singapore|United\s*States|America|🇸🇬|🇺🇸/i;
+    var agExcludePattern = /mieru|集群|warp|家宽测试|倍率|实验|测试/i;
+    for (var fi = 0; fi < realProxyNames.length; fi++) {
+      var cand = realProxyNames[fi];
+      if (agIncludePattern.test(cand) && !agExcludePattern.test(cand)) {
+        agProxyNames.push(cand);
+      }
+    }
+  }
+  // 极端兜底：若该订阅完全没有美/新节点，回退至全部真实节点避免配置校验报错
+  if (agProxyNames.length === 0) {
+    agProxyNames = realProxyNames.slice();
+  }
+
+  // 4. 绑定所有独享住宅 IP 节点的链式前置（默认走「🚀 反重力专线」或用户指定的稳定前置节点，日常换节点不会影响 Claude）
   var resolvedDialer =
-    DIALER_PROXY === MAIN_GROUP || realProxyNames.indexOf(DIALER_PROXY) >= 0
+    DIALER_PROXY === AG_GROUP ||
+    DIALER_PROXY === DAILY_GROUP ||
+    realProxyNames.indexOf(DIALER_PROXY) >= 0
       ? DIALER_PROXY
-      : MAIN_GROUP;
+      : AG_GROUP;
 
   var residentialNames = [];
   var residentialHosts = [];
@@ -91,13 +123,15 @@ function main(config, profileName) {
 
   config.proxies = cleanRealProxies.concat(normalizedResidential);
 
-  // 4. 重构策略组：界面仅展示 2 张直观卡片 + 1 个隐藏的自动测速选最快组
-  var mainGroupMembers = realProxyNames.length > 0
-    ? [AUTO_FAST_GROUP].concat(realProxyNames)
-    : ["REJECT"];
-
+  // 5. 重构策略组：界面展示 3 张直观卡片 + 2 个隐藏的独立自动测速选最快组
   // 若用户未填入住宅 IP，则 Claude 专用组设为 REJECT 熔断占位，杜绝静默泄露
   var claudeGroupMembers = residentialNames.length > 0 ? residentialNames : ["REJECT"];
+  var agGroupMembers = agProxyNames.length > 0
+    ? [AG_AUTO_GROUP].concat(agProxyNames)
+    : ["REJECT"];
+  var dailyGroupMembers = realProxyNames.length > 0
+    ? [AUTO_FAST_GROUP].concat(realProxyNames)
+    : ["REJECT"];
 
   config["proxy-groups"] = [
     {
@@ -106,9 +140,23 @@ function main(config, profileName) {
       proxies: claudeGroupMembers
     },
     {
-      name: MAIN_GROUP,
+      name: AG_GROUP,
       type: "select",
-      proxies: mainGroupMembers
+      proxies: agGroupMembers
+    },
+    {
+      name: DAILY_GROUP,
+      type: "select",
+      proxies: dailyGroupMembers
+    },
+    {
+      name: AG_AUTO_GROUP,
+      type: "url-test",
+      hidden: true,
+      proxies: agProxyNames.length > 0 ? agProxyNames : ["REJECT"],
+      url: "https://www.gstatic.com/generate_204",
+      interval: 180,
+      tolerance: 50
     },
     {
       name: AUTO_FAST_GROUP,
@@ -121,10 +169,12 @@ function main(config, profileName) {
     }
   ];
 
-  // 5. 平滑改写原订阅规则，将旧策略组名统一收口到 DIRECT / REJECT / 🚀 日常与反重力
+  // 6. 平滑改写原订阅规则，将旧策略组名统一收口到 DIRECT / REJECT / 🌐 日常高速
   var validTargets = { DIRECT: true, REJECT: true };
   validTargets[CLAUDE_GROUP] = true;
-  validTargets[MAIN_GROUP] = true;
+  validTargets[AG_GROUP] = true;
+  validTargets[AG_AUTO_GROUP] = true;
+  validTargets[DAILY_GROUP] = true;
   validTargets[AUTO_FAST_GROUP] = true;
 
   var rewrittenOldRules = [];
@@ -143,7 +193,7 @@ function main(config, profileName) {
     } else if (directLikeGroups[oldTarget]) {
       parts[targetIdx] = "DIRECT";
     } else if (!validTargets[oldTarget]) {
-      parts[targetIdx] = MAIN_GROUP;
+      parts[targetIdx] = DAILY_GROUP;
     }
     rewrittenOldRules.push(parts.join(","));
   }
@@ -185,27 +235,47 @@ function main(config, profileName) {
     "PROCESS-NAME,openvpn.exe,DIRECT"
   ].concat(Array.isArray(EXTRA_DIRECT_RULES) ? EXTRA_DIRECT_RULES : []);
 
-  var foreignCoreRules = [
-    // 反重力 / Gemini / Google / ChatGPT / YouTube / GitHub 原生直走高速主力组（零二次中转）
-    "DOMAIN-SUFFIX,antigravity.google," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,gemini.google.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,gemini.google," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,aistudio.google.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,googleapis.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,google.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,gstatic.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,googleusercontent.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,openai.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,chatgpt.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,oaistatic.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,oaiusercontent.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,sora.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,youtube.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,youtu.be," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,googlevideo.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,github.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,githubusercontent.com," + MAIN_GROUP,
-    "DOMAIN-SUFFIX,githubassets.com," + MAIN_GROUP
+  var antigravityDomainRules = [
+    // 反重力 / Gemini / Google AI / Google 登录与核心接口锁死走「🚀 反重力专线」（仅真实稳定美/新 IP）
+    "DOMAIN-SUFFIX,antigravity.google," + AG_GROUP,
+    "DOMAIN-SUFFIX,gemini.google.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,gemini.google," + AG_GROUP,
+    "DOMAIN-SUFFIX,aistudio.google.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,deepmind.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,deepmind.google," + AG_GROUP,
+    "DOMAIN-SUFFIX,labs.google," + AG_GROUP,
+    "DOMAIN-SUFFIX,withgoogle.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,googleapis.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,google.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,gstatic.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,googleusercontent.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,gvt1.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,gvt2.com," + AG_GROUP,
+    "DOMAIN-SUFFIX,ggpht.com," + AG_GROUP
+  ];
+
+  var antigravityProcessRules = [
+    // 反重力客户端/CLI 自身发起的其他海外请求兜底走「🚀 反重力专线」（放在国内直连规则之后，确保访问内网/国内站仍直连）
+    "PROCESS-NAME,agy.exe," + AG_GROUP,
+    "PROCESS-NAME,Antigravity.exe," + AG_GROUP,
+    "PROCESS-NAME,language_server_windows_x64.exe," + AG_GROUP,
+    "PROCESS-NAME,agy," + AG_GROUP,
+    "PROCESS-NAME,Antigravity," + AG_GROUP
+  ];
+
+  var dailyForeignRules = [
+    // 日常海外常用站点走「🌐 日常高速」（全节点自动选最快，自由切换不影响反重力与 Claude）
+    "DOMAIN-SUFFIX,openai.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,chatgpt.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,oaistatic.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,oaiusercontent.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,sora.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,youtube.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,youtu.be," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,googlevideo.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,github.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,githubusercontent.com," + DAILY_GROUP,
+    "DOMAIN-SUFFIX,githubassets.com," + DAILY_GROUP
   ];
 
   var domesticDirectRules = [
@@ -315,13 +385,19 @@ function main(config, profileName) {
     protectedRules.push("PROCESS-NAME," + n + "," + CLAUDE_GROUP);
   });
 
-  var topRules = privateDohDirectRules.concat(vpnAndLanDirectRules, foreignCoreRules, domesticDirectRules);
+  var topRules = privateDohDirectRules.concat(
+    vpnAndLanDirectRules,
+    antigravityDomainRules,
+    domesticDirectRules,
+    antigravityProcessRules,
+    dailyForeignRules
+  );
   config.rules = protectedRules.concat(
     topRules,
     rewrittenOldRules.filter(function (line) {
       return !/^MATCH,/i.test(line);
     }),
-    ["MATCH," + MAIN_GROUP]
+    ["MATCH," + DAILY_GROUP]
   );
 
   // 8. 全链路防 DNS 泄露 + 纯 443 国内 DoH（防污染 & 绕开 OpenVPN 53 端口拦截）+ 强制关闭 IPv6
@@ -342,8 +418,8 @@ function main(config, profileName) {
   config.dns["default-nameserver"] = ["223.5.5.5", "119.29.29.29"];
   config.dns["direct-nameserver"] = domesticDoh.slice();
   config.dns["nameserver"] = [
-    "https://1.1.1.1/dns-query#" + MAIN_GROUP,
-    "https://8.8.8.8/dns-query#" + MAIN_GROUP
+    "https://1.1.1.1/dns-query#" + DAILY_GROUP,
+    "https://8.8.8.8/dns-query#" + DAILY_GROUP
   ];
   config.dns["fallback"] = [];
 
@@ -410,9 +486,19 @@ function main(config, profileName) {
 
   config.dns["proxy-server-nameserver"] = domesticDoh.slice();
 
-  // 国内域名强制走纯 443 国内 DoH；Claude 域名走住宅专线加密 DNS
+  // 国内域名强制走纯 443 国内 DoH；反重力/Google 域名走反重力专线加密 DNS；Claude 域名走住宅专线加密 DNS
   config.dns["nameserver-policy"] = config.dns["nameserver-policy"] || {};
   config.dns["nameserver-policy"]["geosite:cn,private"] = domesticDoh.slice();
+  ["antigravity.google", "gemini.google", "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "deepmind.com", "deepmind.google", "labs.google"].forEach(function (d) {
+    config.dns["nameserver-policy"][d] = [
+      "https://8.8.8.8/dns-query#" + AG_GROUP,
+      "https://1.1.1.1/dns-query#" + AG_GROUP
+    ];
+    config.dns["nameserver-policy"]["+." + d] = [
+      "https://8.8.8.8/dns-query#" + AG_GROUP,
+      "https://1.1.1.1/dns-query#" + AG_GROUP
+    ];
+  });
   claudeDomains.forEach(function (d) {
     config.dns["nameserver-policy"][d] = ["https://1.1.1.1/dns-query#" + CLAUDE_GROUP];
     config.dns["nameserver-policy"]["+." + d] = ["https://1.1.1.1/dns-query#" + CLAUDE_GROUP];

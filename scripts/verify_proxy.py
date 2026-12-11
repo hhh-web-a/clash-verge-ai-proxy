@@ -4,8 +4,8 @@ Clash Verge Rev + 独享静态住宅 IP 一键只读验收脚本（零外部依�
 绝不修改系统网络或重启代理客户端，仅检测：
   1) 是否存在多代理软件或公司 OpenVPN 虚拟网卡冲突；
   2) macOS Wi-Fi 是否残留 198.18.0.1 Fake-IP DNS；
-  3) Clash Verge Rev 实时模式 (必须为 rule)、TUN 状态与策略组；
-  4) 国内直连（抖音 / 阿里云 / 腾讯云）/ 反重力高速直通 / Claude 出口住宅 IP / claude.ai 连通性；
+  3) Clash Verge Rev 实时模式 (必须为 rule)、TUN 状态与 3 分组结构；
+  4) 四通道实测：国内直连（抖音 / 阿里云 / 腾讯云）/ 反重力专线（美/新 IP）/ 日常高速（GitHub）/ Claude 专属住宅通道；
   5) 核验 Claude 出口 IP 的纯净度标识（hosting / proxy 必须为 false）。
 """
 
@@ -57,7 +57,10 @@ def check_conflicts() -> None:
     elif system == "Windows":
         _, out = run_cmd(["tasklist", "/FO", "CSV", "/NH"])
         low = out.lower()
-        others = [p for p in ("flclash.exe", "v2rayn.exe", "clash for windows.exe", "clash-nyanpasu.exe") if p in low]
+        others = [
+            p for p in ("flclash.exe", "v2rayn.exe", "clash for windows.exe", "clash-nyanpasu.exe", "dove.exe", "dove-core.exe")
+            if p in low
+        ]
         if others:
             print(f"  [警告] 检测到其他代理客户端正在运行: {', '.join(others)}，建议关闭以防端口或网卡冲突。")
         else:
@@ -144,7 +147,9 @@ def check_links(port: int) -> None:
     curl_probe(proxy_url, "https://www.douyin.com", "国内直连 (抖音)")
     curl_probe(proxy_url, "https://www.aliyun.com", "国内直连 (阿里云)")
     curl_probe(proxy_url, "https://cloud.tencent.com", "国内直连 (腾讯云)")
-    curl_probe(proxy_url, "https://daily-cloudcode-pa.googleapis.com", "反重力高速直通")
+    curl_probe(proxy_url, "https://daily-cloudcode-pa.googleapis.com", "反重力专线 (CloudCode)")
+    curl_probe(proxy_url, "https://gemini.google.com/app", "反重力专线 (Gemini)")
+    curl_probe(proxy_url, "https://api.github.com/zen", "日常高速 (GitHub)")
     curl_probe(proxy_url, "https://claude.ai", "Claude 专属住宅通道")
 
     ip_json = curl_probe(proxy_url, "https://ipinfo.io/json", "Claude 出口 IP (ipinfo.io)", read_body=True)
